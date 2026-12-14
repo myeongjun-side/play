@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>딱 멈춰</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #0f1115; color: #f3f4f6; overflow: hidden;
+               font-family: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+               -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #ui { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+        padding: max(24px, env(safe-area-inset-top)) 24px max(32px, env(safe-area-inset-bottom)); pointer-events: none; text-align: center; }
+  #best { color: #9aa1ad; font-size: 15px; }
+  #hint { font-size: 17px; color: #c9ced6; min-height: 52px; white-space: pre-line; }
+  #share { pointer-events: auto; border: 0; border-radius: 14px; padding: 12px 22px; font: inherit; font-weight: 600;
+           background: #2a2e38; color: #fff; display: none; margin-top: 10px; }
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="원 위를 도는 공. 공이 색칠된 구간에 있을 때 누르세요."></canvas>
+<div id="ui">
+  <div id="best"></div>
+  <div><div id="hint" role="status" aria-live="polite"></div><button id="share">결과 공유</button></div>
+</div>
+<script>
+const TAU = Math.PI * 2;
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const hint = document.getElementById('hint'), bestEl = document.getElementById('best'), shareBtn = document.getElementById('share');
+
+// True when angle a lies inside the arc that starts at `start` and spans `size` (all in radians, wraps around).
+const inArc = (a, start, size) => (((a - start) % TAU) + TAU) % TAU <= size;
+console.assert(inArc(0.1, 6.2, 0.3) && !inArc(1, 6.2, 0.3) && inArc(TAU + 1, 0.9, 0.2), 'inArc');
+
+let W, H, R, state = 'ready', score, best = +localStorage.getItem('tapstop-best') || 0;
+let angle, speed, dir, arcStart, arcSize, pop = 0, shake = 0, last = 0, overAt = 0;
+
+function resize() {
+  const d = devicePixelRatio || 1;
+  W = innerWidth; H = innerHeight; R = Math.min(W, H) * 0.34;
+  cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+function newArc() {
+  arcSize = Math.max(0.28, 1.1 - score * 0.04);            // target gets narrower
+  // place the next target at least a quarter turn ahead of the ball, in its travel direction
+  const ahead = TAU * (0.3 + Math.random() * 0.5);
+  arcStart = dir > 0 ? angle + ahead : angle - ahead - arcSize;
+}
+
+function reset() {
+  score = 0; angle = -Math.PI / 2; speed = 2.4; dir = 1; newArc();
+  hint.textContent = '공이 색칠된 구간에 올 때\n화면을 누르세요';
+  bestEl.textContent = best ? '최고 ' + best : '';
+  shareBtn.style.display = 'none';
+}
+
+function tap() {
+  if (state === 'over') { if (performance.now() - overAt > 500) { reset(); state = 'ready'; } return; }
+  if (state === 'ready') { state = 'play'; hint.textContent = ''; return; }
+  if (inArc(angle, arcStart, arcSize)) {
+    score++; pop = 1; dir = -dir; speed = Math.min(7.5, speed + 0.22); newArc();
+    navigator.vibrate && navigator.vibrate(12);
+  } else end();
+}
+
+function end() {
+  state = 'over'; overAt = performance.now(); shake = 1;
+  navigator.vibrate && navigator.vibrate([40, 40, 80]);
+  const record = score > best;
+  if (record) { best = score; localStorage.setItem('tapstop-best', best); }
+  hint.textContent = (record ? '새 기록! ' : '') + score + '점\n화면을 누르면 다시 시작';
+  bestEl.textContent = '최고 ' + best;
+  shareBtn.style.display = 'inline-block';
+}
+
+function frame(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+  if (state === 'play') {
+    const before = inArc(angle, arcStart, arcSize);
+    angle += dir * speed * dt;
+    // the ball went through the target without a tap: that is a miss
+    if (before && !inArc(angle, arcStart, arcSize)) end();
+  }
+  pop *= 0.88; shake *= 0.85;
+  const cx = W / 2 + (Math.random() - 0.5) * shake * 16, cy = H / 2 + (Math.random() - 0.5) * shake * 16;
+  g.clearRect(0, 0, W, H);
+  g.lineCap = 'round';
+  g.lineWidth = 18; g.strokeStyle = '#23272f';
+  g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.stroke();
+  g.strokeStyle = state === 'over' ? '#ef5350' : '#2fbf71';
+  g.beginPath(); g.arc(cx, cy, R, arcStart, arcStart + arcSize); g.stroke();
+  g.fillStyle = '#fff';
+  g.beginPath(); g.arc(cx + Math.cos(angle) * R, cy + Math.sin(angle) * R, 13 + pop * 8, 0, TAU); g.fill();
+  g.font = `700 ${Math.round(R * 0.7 * (1 + pop * 0.25))}px -apple-system, sans-serif`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(score, cx, cy);
+  requestAnimationFrame(frame);
+}
+
+addEventListener('pointerdown', e => { if (e.target !== shareBtn) tap(); });
+addEventListener('keydown', e => { if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); tap(); } });
+shareBtn.addEventListener('click', async () => {
+  const text = `딱 멈춰: ${score}점`;
+  try {
+    if (navigator.share) await navigator.share({ text, url: location.href });
+    else { await navigator.clipboard.writeText(text + ' ' + location.href); shareBtn.textContent = '복사됨'; }
+  } catch (e) { /* share sheet closed */ }
+});
+
+reset(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>
