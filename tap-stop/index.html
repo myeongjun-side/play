@@ -280,7 +280,7 @@ function tap() {
   pop = 1; dir = -dir; travel = 0;
   speed = a.type === 'slow' ? Math.max(r.v0, speed - 0.6) : Math.min(r.vmax, speed + r.dv);
   hue += 35 + Math.random() * 70;                       // every hit moves the background to a new colour
-  burst(W / 2 + Math.cos(angle) * Rn, H / 2 + Math.sin(angle) * Rn, centre ? 26 : 12);
+  burst(W / 2 + Math.cos(angle) * rad(angle), H / 2 + Math.sin(angle) * rad(angle), centre ? 26 : 12);
   navigator.vibrate && navigator.vibrate(centre ? [10, 30, 10] : 12);
   tone(note(run.hits)); if (centre) tone(note(run.hits) * 2, 0.2, 'sine', 0.1);
   if (!arcs.some(a => a.type !== 'danger')) {                 // only targets you must not tap are left: next set
@@ -409,6 +409,16 @@ function nextTurn() {
 }
 
 // ---------- drawing
+// The track is a shape given as radius by angle, so the ball's angle, the targets and the timing are the same on every shape.
+// Every 10 points it morphs to the next one.
+const poly = (n, rot) => th => { const s = TAU / n, x = (((th - rot) % s) + s) % s - s / 2; return 1.15 * Math.cos(s / 2) / Math.cos(x); };
+const SHAPES = [() => 1, poly(4, Math.PI / 4), poly(3, -Math.PI / 2), poly(5, -Math.PI / 2), poly(6, 0)];
+let shapeA = 0, shapeB = 0, mix = 1;
+const rad = th => Rn * ((1 - mix) * SHAPES[shapeA](th) + mix * SHAPES[shapeB](th));
+function track(cx, cy, from, to, off = 0) {
+  g.beginPath();
+  for (let th = from; ; th += 0.04) { const a = Math.min(th, to), r = rad(a) + off; g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); if (th >= to) break; }
+}
 const COLOR = { normal: '#b6f36a', move: '#b6f36a', double: '#b6f36a', slow: '#7cc7ff', danger: '#ef5350' };
 
 function frame(t) {
@@ -424,6 +434,9 @@ function frame(t) {
   // The ball's angular speed is unchanged, so the timing is the same for everyone; only the eye has to follow.
   amp += ((calm ? 0 : Math.min(0.2, Math.max(0, level - 1) * 0.025)) - amp) * 0.05;
   Rn = R * (1 + amp * Math.sin(wob * 2.6));
+  const want = Math.floor(score / 10) % SHAPES.length;
+  if (want !== shapeB) { shapeA = shapeB; shapeB = want; mix = calm ? 1 : 0; }
+  mix = Math.min(1, mix + dt * 1.5);
   pop *= 0.88; shake *= 0.85; flashT -= dt;
   const cx = W / 2 + (Math.random() - 0.5) * shake * 16, cy = H / 2 + (Math.random() - 0.5) * shake * 16;
   hueNow += (hue - hueNow) * 0.12;
@@ -431,28 +444,29 @@ function frame(t) {
   for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 500 * dt; p.life -= dt * 1.6;
     g.globalAlpha = Math.max(0, p.life); g.fillStyle = `hsl(${p.h},90%,65%)`; g.fillRect(p.x - 3, p.y - 3, 6, 6); }
   g.globalAlpha = 1; parts = parts.filter(p => p.life > 0);
-  g.lineCap = 'round';
+  g.lineCap = g.lineJoin = 'round';
   g.lineWidth = 18; g.strokeStyle = `hsl(${hueNow},30%,22%)`;
-  g.beginPath(); g.arc(cx, cy, Rn, 0, TAU); g.stroke();
+  track(cx, cy, 0, TAU); g.closePath(); g.stroke();
   for (const a of arcs) {
     g.strokeStyle = COLOR[a.type]; g.lineWidth = 18;
     g.setLineDash(a.type === 'danger' ? [1, 22] : []);          // dotted, so it reads without colour too
-    g.beginPath(); g.arc(cx, cy, Rn, a.start, a.start + a.size); g.stroke();
+    track(cx, cy, a.start, a.start + a.size); g.stroke();
     g.setLineDash([]);
-    if (a.hp > 1) { g.strokeStyle = '#1a1d24'; g.lineWidth = 5; g.beginPath(); g.arc(cx, cy, Rn, a.start, a.start + a.size); g.stroke(); }
+    if (a.hp > 1) { g.strokeStyle = '#1a1d24'; g.lineWidth = 5; track(cx, cy, a.start, a.start + a.size); g.stroke(); }
   }
   // thin inner ring: how much of the turn is left before it counts as a miss
   const left = Math.max(0, 1 - travel / TAU);
   g.lineWidth = 4; g.strokeStyle = left < 0.3 ? '#ef5350' : 'rgba(255,255,255,.55)';
-  if (left > 0) { g.beginPath(); g.arc(cx, cy, Rn - 24, -Math.PI / 2, -Math.PI / 2 + TAU * left); g.stroke(); }
-  const bx = cx + Math.cos(angle) * Rn, by = cy + Math.sin(angle) * Rn;
+  if (left > 0) { track(cx, cy, -Math.PI / 2, -Math.PI / 2 + TAU * left, -24); g.stroke(); }
+  const bx = cx + Math.cos(angle) * rad(angle), by = cy + Math.sin(angle) * rad(angle);
   if (state === 'play' && !calm) { trail.push([bx, by]); if (trail.length > 10) trail.shift(); } else trail.length = 0;
   trail.forEach(([x, y], i) => { g.globalAlpha = i / 30; g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, 4 + i * 0.8, 0, TAU); g.fill(); });
   g.globalAlpha = 1;
   skin.draw(g, bx, by, 15 + pop * 8, t);
   g.fillStyle = '#fff';
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.font = `700 ${Math.round(R * 0.7 * (1 + pop * 0.25))}px -apple-system, sans-serif`;
+  const inner = Math.min(...Array.from({ length: 24 }, (_, i) => rad(i * TAU / 24))) / Rn;
+  g.font = `700 ${Math.round(R * 0.7 * inner * (1 + pop * 0.25))}px -apple-system, sans-serif`;
   g.fillText(score, cx, cy);
   if (flashT > 0 && flash) {
     g.globalAlpha = Math.min(1, flashT * 2); g.fillStyle = '#ffd54a';
