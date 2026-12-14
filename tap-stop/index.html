@@ -85,7 +85,10 @@ const hint = $('hint'), bestEl = $('best'), shareBtn = $('share'), skinBtn = $('
       dailyBtn = $('dailyBtn'), quitBtn = $('quitBtn'), sheet = $('sheet'), skinsEl = $('skins'),
       betSheet = $('betSheet'), result = $('result'), dailySheet = $('dailySheet');
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const store = (k, v) => v === undefined ? JSON.parse(localStorage.getItem('tapstop-' + k) || 'null') : localStorage.setItem('tapstop-' + k, JSON.stringify(v));
+const store = (k, v) => {                                        // blocked storage (some in-app browsers): play on, just without saving
+  try { return v === undefined ? JSON.parse(localStorage.getItem('tapstop-' + k) || 'null') : localStorage.setItem('tapstop-' + k, JSON.stringify(v)); }
+  catch (e) { return null; }
+};
 
 // Leaderboard server address. Empty = leaderboard hidden.
 const API = '';
@@ -132,6 +135,7 @@ const note = n => 330 * 2 ** ((STEPS[n % 5] + 12 * (Math.floor(n / 5) % 3)) / 12
 // Background music: four looping tracks by Juhani Junkala, released as CC0 (opengameart.org/content/5-chiptunes-action).
 // The track changes every 10 points. One element only, started from a tap, because phones allow sound only that way.
 const bgm = new Audio(); bgm.loop = true; bgm.volume = 0.4;
+document.addEventListener('visibilitychange', () => { document.hidden ? bgm.pause() : state === 'play' && playBgm(); });
 function playBgm() {
   if (muted) return;
   const src = `bgm${Math.floor(score / 10) % 4 + 1}.m4a`;
@@ -215,13 +219,13 @@ function newArcs() {
     return level >= 3 && x < 0.2 ? 'move' : level >= 5 && x < 0.35 ? 'double' : level >= 6 && x < 0.45 ? 'slow' : level >= 4 && x < 0.6 ? 'danger' : 'normal';
   });
   if (kinds.every(t => t === 'danger')) kinds[0] = 'normal';
-  for (let tries = 0; tries < 30; tries++) {
-    const base = rnd() * TAU;
-    arcs = kinds.map((type, i) => ({ type, size, start: base + i * sector + rnd() * (sector - size),
-      v: type === 'move' ? (rnd() < 0.5 ? -0.5 : 0.5) : 0, hp: type === 'double' ? 2 : 1 }));
-    // do not hand out a free point: no target on or right next to the ball
-    if (!arcs.some(a => inArc(angle, a.start - 0.5, a.size + 1))) break;
-  }
+  // Do not hand out a free point: turn the whole set so the ball sits in its widest gap, away from both ends.
+  const offs = kinds.map(() => rnd() * (sector - size));
+  const gaps = offs.map((o, i) => { const from = i * sector + o + size; return { from, len: (i + 1) * sector + offs[(i + 1) % k] - from }; });
+  const gap = gaps.reduce((a, b) => b.len > a.len ? b : a), edge = Math.min(0.5, gap.len / 4);
+  const base = angle - (gap.from + edge + rnd() * (gap.len - 2 * edge));
+  arcs = kinds.map((type, i) => ({ type, size, start: base + i * sector + offs[i], lo: base + i * sector, hi: base + (i + 1) * sector - size,
+    v: type === 'move' ? (rnd() < 0.5 ? -0.5 : 0.5) : 0, hp: type === 'double' ? 2 : 1 }));
   travel = 0;
   const fresh = kinds.find(t => TIPS[t] && !seen.includes(t));
   if (fresh && state === 'play') { seen.push(fresh); store('seen', seen); hint.textContent = TIPS[fresh]; } else if (state === 'play') hint.textContent = '';
@@ -331,7 +335,6 @@ dailyBtn.addEventListener('click', () => {
 $('dailyShare').addEventListener('click', () => { const d = store('daily'); share(`딱 멈춰 오늘의 판 ${d.date.slice(5).replace('-', '/')} · ${d.score}점 · 딱! ${d.centres}번`, base()); });
 
 // ---------- leaderboard (only when API is set)
-const device = store('device') || (store('device', crypto.randomUUID()), store('device'));
 async function loadBoard() {
   const board = $('board');
   try {
@@ -349,6 +352,8 @@ $('postBtn').addEventListener('click', async () => {
   const d = store('daily'), name = $('nick').value.trim();
   if (!name) return $('nick').focus();
   store('nick', name);
+  const device = store('device') || (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now());
+  store('device', device);
   try {
     const r = await fetch(`${API}/score`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ day: d.date, name, score: d.score, centres: d.centres, device }) });
@@ -402,7 +407,7 @@ function nextTurn() {
 // The track is a shape given as radius by angle, so the ball's angle, the targets and the timing are the same on every shape.
 // Every 10 points it morphs to the next one.
 const poly = (n, rot) => th => { const s = TAU / n, x = (((th - rot) % s) + s) % s - s / 2; return 1.15 * Math.cos(s / 2) / Math.cos(x); };
-const SHAPES = [() => 1, poly(4, Math.PI / 4), poly(3, -Math.PI / 2), poly(5, -Math.PI / 2), poly(6, 0)];
+const SHAPES = [() => 1, poly(4, Math.PI / 4), poly(3, -Math.PI / 2), poly(5, -Math.PI / 2), poly(6, Math.PI / 6)];
 let shapeA = 0, shapeB = 0, mix = 1;
 const rad = th => Rn * ((1 - mix) * SHAPES[shapeA](th) + mix * SHAPES[shapeB](th));
 function track(cx, cy, from, to, off = 0) {
@@ -417,12 +422,12 @@ function frame(t) {
     angle += dir * speed * dt;
     // A drifting target can run from the ball, so count only the ground the ball gains on it.
     travel += (speed - Math.max(0, ...arcs.map(a => a.type === 'danger' ? 0 : Math.abs(a.v)))) * dt;
-    for (const a of arcs) a.start += a.v * dt;
+    for (const a of arcs) { a.start += a.v * dt; if (a.start < a.lo || a.start > a.hi) { a.v = -a.v; a.start = Math.max(a.lo, Math.min(a.hi, a.start)); } }   // never onto a neighbour
     wob += dt;
     if (travel > TAU) end();          // a full turn without a hit
   }
   // The ball's angular speed is unchanged, so the timing is the same for everyone; only the eye has to follow.
-  amp += ((calm ? 0 : Math.min(0.2, Math.max(0, level - 1) * 0.025)) - amp) * 0.05;
+  amp += ((calm ? 0 : Math.min(0.15, Math.max(0, level - 1) * 0.025)) - amp) * 0.05;
   Rn = R * (1 + amp * Math.sin(wob * 2.6));
   const want = Math.floor(score / 10) % SHAPES.length;
   if (want !== shapeB) { shapeA = shapeB; shapeB = want; mix = calm ? 1 : 0; }
@@ -472,7 +477,7 @@ addEventListener('pointerdown', e => {
   if (open) { open.classList.remove('on'); if (open === dailySheet && mode.kind === 'daily') solo(); return; }
   tap();
 });
-addEventListener('keydown', e => { if (e.target.tagName === 'INPUT') return; if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); tap(); } });
+addEventListener('keydown', e => { if (e.target.tagName === 'INPUT') return; if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); if (!e.repeat) tap(); } });
 
 // A challenge link: ?c=<seed>&s=<score to beat>
 const q = new URLSearchParams(location.search), cSeed = parseInt(q.get('c'), 10), cScore = parseInt(q.get('s'), 10);
