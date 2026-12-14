@@ -130,16 +130,21 @@ const STEPS = [0, 2, 4, 7, 9];                                   // pentatonic: 
 const note = n => 330 * 2 ** ((STEPS[n % 5] + 12 * (Math.floor(n / 5) % 3)) / 12);
 
 // Background music: a four-bar loop in the same key as the hit notes, scheduled a little ahead from the frame loop.
-// It plays only during a run and gets faster as the ball does.
+// It plays only during a run and gets faster as the ball does. Every hit moves it to the next chord,
+// and every 10 points changes the pattern or adds a part.
 const CHORDS = [[0, 4, 7], [-3, 0, 4], [5, 9, 12], [7, 11, 14]];   // E, C#m, A, B as semitones from E
 let beatAt = 0, beatN = 0;
 function music() {
   if (muted || !ac) return;
   if (beatAt < ac.currentTime) { beatAt = ac.currentTime + 0.05; beatN = 0; }
   while (beatAt < ac.currentTime + 0.12) {
-    const c = CHORDS[(beatN >> 3) % 4], i = beatN % 8;
-    tone(329.63 * 2 ** (c[[0, 1, 2, 1][i % 4]] / 12), 0.22, 'sine', 0.035, beatAt);
+    const c = CHORDS[run.hits % 4], i = beatN % 8, stage = Math.floor(score / 10);
+    const step = [[0, 1, 2, 1], [0, 2, 1, 2], [2, 1, 0, 1], [0, 1, 2, 2]][stage % 4][i % 4];
+    tone(329.63 * 2 ** (c[step] / 12), 0.22, 'sine', 0.035, beatAt);
     if (i === 0 || i === 3 || i === 6) tone(82.41 * 2 ** (c[0] / 12), 0.28, 'triangle', 0.1, beatAt);
+    if (stage >= 1 && i % 2) tone(659.26 * 2 ** (c[2 - step] / 12), 0.12, 'sine', 0.02, beatAt);      // from 10: a high answer on the off-beats
+    if (stage >= 2 && i % 4 === 2) tone(1800, 0.04, 'square', 0.012, beatAt);                           // from 20: a light tick
+    if (stage >= 3 && i % 2 === 0) tone(164.81 * 2 ** (c[1] / 12), 0.2, 'sawtooth', 0.02, beatAt);      // from 30: a fuller middle
     beatAt += Math.max(0.16, 0.26 - 0.02 * (speed - rule().v0)); beatN++;
   }
 }
@@ -409,7 +414,9 @@ const COLOR = { normal: '#b6f36a', move: '#b6f36a', double: '#b6f36a', slow: '#7
 function frame(t) {
   const dt = Math.min(0.05, Math.max(0, (t - last) / 1000)); last = t;
   if (state === 'play') {
-    angle += dir * speed * dt; travel += speed * dt;
+    angle += dir * speed * dt;
+    // A drifting target can run from the ball, so count only the ground the ball gains on it.
+    travel += (speed - Math.max(0, ...arcs.map(a => a.type === 'danger' ? 0 : Math.abs(a.v)))) * dt;
     for (const a of arcs) a.start += a.v * dt;
     wob += dt; music();
     if (travel > TAU) end();          // a full turn without a hit
