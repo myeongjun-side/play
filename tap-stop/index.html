@@ -2,6 +2,8 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>딱 멈춰</title>
 <style>
@@ -22,7 +24,7 @@
            transition: transform .4s cubic-bezier(.3,1.3,.5,1); }
   .sheet.on { transform: none; }
   .sheet h2 { margin: 0 0 12px; font-size: 17px; }
-  #skins { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  #skins { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; max-height: 55vh; overflow-y: auto; overscroll-behavior: contain; }
   .skin { border: 2px solid transparent; border-radius: 16px; background: #23272f; color: #fff; font: inherit; padding: 10px 4px;
           display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; }
   .skin canvas { width: 44px; height: 44px; }
@@ -55,7 +57,7 @@
   <div id="best"></div>
   <div><div id="hint" role="status" aria-live="polite"></div><button id="share">결과 공유</button><button class="pill" id="quitBtn">혼자 하기</button><br><button class="pill" id="dailyBtn">오늘의 판</button><button id="betBtn">내기 모드</button> <button id="skinBtn">공 꾸미기</button></div>
 </div>
-<div id="sheet" class="sheet" role="dialog" aria-label="공 꾸미기"><h2>공 꾸미기</h2><div id="skins"></div></div>
+<div id="sheet" class="sheet" role="dialog" aria-label="공 꾸미기"><h2 id="skinTitle">공 꾸미기</h2><div id="skins"></div></div>
 <div id="betSheet" class="sheet" role="dialog" aria-label="내기 모드">
   <h2>내기 모드</h2>
   <p style="margin:0;color:#9aa1ad;font-size:14px">한 폰으로 돌아가며 한 판씩. 모두 같은 문제가 나오고, 꼴찌가 벌칙입니다.</p>
@@ -164,6 +166,25 @@ const SKINS = [
   { name: '보름달', goal: '빨간 구간 5번 넘기기', ok: () => stats.danger >= 5, draw: emoji('🌕') },
   { name: '불꽃', goal: '한 판에 60점', ok: () => run.score >= 60, draw: emoji('🔥') },
 ];
+// 92 more, opened by points added up over every run. Made from a few recipes and dealt out in turn so each new ball looks different from the last.
+const hsl = (h, l = 65) => `hsl(${h % 360},85%,${l}%)`;
+const clipped = paint => (g, x, y, r) => { g.save(); g.beginPath(); g.arc(x, y, r, 0, TAU); g.clip(); paint(g, x, y, r); g.restore(); face(g, x, y, r); };
+const two = (h, d) => (g, x, y, r) => { const f = g.createLinearGradient(x - r, y - r, x + r, y + r); f.addColorStop(0, hsl(h, 72)); f.addColorStop(1, hsl(h + d, 52)); dot(f)(g, x, y, r); };
+const stripes = h => clipped((g, x, y, r) => { g.fillStyle = hsl(h, 78); g.fillRect(x - r, y - r, 2 * r, 2 * r); g.fillStyle = hsl(h + 40, 55); for (let i = -2; i <= 2; i += 2) g.fillRect(x - r, y + i * r * 0.36 + r * 0.3, 2 * r, r * 0.3); });
+const spots = h => clipped((g, x, y, r) => { g.fillStyle = hsl(h, 60); g.fillRect(x - r, y - r, 2 * r, 2 * r); g.fillStyle = hsl(h + 180, 82); for (const [a, b] of [[-.6, -.55], [.55, -.6], [0, .62], [-.75, .35], [.78, .3]]) { g.beginPath(); g.arc(x + a * r, y + b * r, r * 0.2, 0, TAU); g.fill(); } });
+const EMOJI = '🍎사과 🍋레몬 🍉수박 🍇포도 🍓딸기 🍑복숭아 🥝키위 🍒체리 🥥코코넛 🍩도넛 🍪쿠키 🧁컵케이크 🏀농구공 🏐배구공 🎾테니스공 ⚾야구공 🎱당구공 🪀요요 🐶강아지 🐱고양이 🐻곰 🐼판다 🐸개구리 🐷돼지 🐯호랑이 🦊여우 🐵원숭이 🐥병아리 🌍지구 🌞해 ⭐별 💎보석'.split(' ');
+const MORE = [
+  Array.from({ length: 20 }, (_, i) => ({ name: `단색 ${i + 1}`, draw: dot(hsl(i * 18 + 9)) })),
+  EMOJI.map(e => { const ch = [...e][0]; return { name: e.slice(ch.length), draw: emoji(ch) }; }),
+  Array.from({ length: 20 }, (_, i) => ({ name: `두 색 ${i + 1}`, draw: two(i * 18, 60 + i * 7) })),
+  Array.from({ length: 10 }, (_, i) => ({ name: `줄무늬 ${i + 1}`, draw: stripes(i * 36) })),
+  Array.from({ length: 10 }, (_, i) => ({ name: `물방울 ${i + 1}`, draw: spots(i * 36 + 18) })),
+];
+while (MORE.some(m => m.length)) for (const m of MORE) if (m.length) {
+  const n = SKINS.length - 7, need = Math.round(2 * n ** 1.35) * 10;         // 20 points for the first, about 9,000 for the last
+  SKINS.push({ ...m.shift(), goal: `모은 점수 ${need.toLocaleString()}점`, ok: () => (stats.total || 0) >= need });
+}
+console.assert(SKINS.length === 100, 'skins', SKINS.length);
 let done = store('done') || [0];
 let skin = SKINS[store('skin')] || SKINS[0];
 
@@ -186,7 +207,7 @@ function drawSkins() {
     return b;
   }));
 }
-skinBtn.addEventListener('click', () => { drawSkins(); sheet.classList.toggle('on'); });
+skinBtn.addEventListener('click', () => { drawSkins(); $('skinTitle').textContent = `공 꾸미기 ${done.length}/${SKINS.length} · 모은 점수 ${(stats.total || 0).toLocaleString()}점`; sheet.classList.toggle('on'); });
 
 function burst(x, y, n) {
   if (calm) return;
@@ -269,6 +290,7 @@ function tap() {
   const a = arcs[i], r = rule();
   const centre = inArc(angle, a.start + a.size / 3, a.size / 3);   // middle third of the target
   score += centre ? 2 : 1; flash = centre ? '딱! +2' : ''; flashT = 1;
+  stats.total = (stats.total || 0) + (centre ? 2 : 1); store('stats', stats);
   run.score = score; run.hits++; run.cur = centre ? run.cur + 1 : 0; run.streak = Math.max(run.streak, run.cur); if (centre) run.centres++;
   if (--a.hp <= 0) arcs.splice(i, 1);
   pop = 1; dir = -dir; travel = 0;
