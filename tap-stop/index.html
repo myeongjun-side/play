@@ -129,27 +129,17 @@ function tone(freq, dur = 0.14, type = 'triangle', vol = 0.16, at = 0) {
 const STEPS = [0, 2, 4, 7, 9];                                   // pentatonic: any run of hits sounds like a tune
 const note = n => 330 * 2 ** ((STEPS[n % 5] + 12 * (Math.floor(n / 5) % 3)) / 12);
 
-// Background music: a four-bar loop in the same key as the hit notes, scheduled a little ahead from the frame loop.
-// It plays only during a run and gets faster as the ball does. Every hit moves it to the next chord,
-// and every 10 points changes the pattern or adds a part.
-const CHORDS = [[0, 4, 7], [-3, 0, 4], [5, 9, 12], [7, 11, 14]];   // E, C#m, A, B as semitones from E
-let beatAt = 0, beatN = 0;
-function music() {
-  if (muted || !ac) return;
-  if (beatAt < ac.currentTime) { beatAt = ac.currentTime + 0.05; beatN = 0; }
-  while (beatAt < ac.currentTime + 0.12) {
-    const c = CHORDS[run.hits % 4], i = beatN % 8, stage = Math.floor(score / 10);
-    const step = [[0, 1, 2, 1], [0, 2, 1, 2], [2, 1, 0, 1], [0, 1, 2, 2]][stage % 4][i % 4];
-    tone(329.63 * 2 ** (c[step] / 12), 0.22, 'sine', 0.035, beatAt);
-    if (i === 0 || i === 3 || i === 6) tone(82.41 * 2 ** (c[0] / 12), 0.28, 'triangle', 0.1, beatAt);
-    if (stage >= 1 && i % 2) tone(659.26 * 2 ** (c[2 - step] / 12), 0.12, 'sine', 0.02, beatAt);      // from 10: a high answer on the off-beats
-    if (stage >= 2 && i % 4 === 2) tone(1800, 0.04, 'square', 0.012, beatAt);                           // from 20: a light tick
-    if (stage >= 3 && i % 2 === 0) tone(164.81 * 2 ** (c[1] / 12), 0.2, 'sawtooth', 0.02, beatAt);      // from 30: a fuller middle
-    beatAt += Math.max(0.16, 0.26 - 0.02 * (speed - rule().v0)); beatN++;
-  }
+// Background music: four looping tracks by Juhani Junkala, released as CC0 (opengameart.org/content/5-chiptunes-action).
+// The track changes every 10 points. One element only, started from a tap, because phones allow sound only that way.
+const bgm = new Audio(); bgm.loop = true; bgm.volume = 0.4;
+function playBgm() {
+  if (muted) return;
+  const src = `bgm${Math.floor(score / 10) % 4 + 1}.m4a`;
+  if (!bgm.src.endsWith(src)) bgm.src = src;
+  bgm.play().catch(() => {});                                   // no file or no sound: the game goes on without music
 }
 const paintMute = () => { $('muteBtn').textContent = muted ? '🔇' : '🔊'; };
-$('muteBtn').addEventListener('click', () => { muted = !muted; store('mute', muted); paintMute(); });
+$('muteBtn').addEventListener('click', () => { muted = !muted; store('mute', muted); paintMute(); muted ? bgm.pause() : state === 'play' && playBgm(); });
 paintMute();
 
 // ---------- balls and the missions that unlock them
@@ -241,7 +231,7 @@ function newArcs() {
 function show(...on) { for (const b of [shareBtn, skinBtn, betBtn, dailyBtn, quitBtn]) b.style.display = on.includes(b) ? 'inline-block' : 'none'; }
 
 function reset() {
-  score = 0; level = 0; angle = -Math.PI / 2; speed = rule().v0; dir = 1; hue = 220; wob = 0; beatAt = 0;
+  score = 0; level = 0; angle = -Math.PI / 2; speed = rule().v0; dir = 1; hue = 220; wob = 0;
   run = { score: 0, hits: 0, centres: 0, streak: 0, cur: 0 };
   newArcs();
   bestEl.textContent = best ? '최고 ' + best : '';
@@ -269,7 +259,7 @@ function tap() {
     if (mode.kind === 'solo') mode.seed = newSeed();            // a challenge keeps its seed: retry the same run
     reset(); state = 'ready'; return;
   }
-  if (state === 'ready') { state = 'play'; hint.textContent = ''; show(); tone(220, 0.08); return; }
+  if (state === 'ready') { state = 'play'; hint.textContent = ''; show(); tone(220, 0.08); playBgm(); return; }
   const i = arcs.findIndex(a => a.type !== 'danger' && inArc(angle, a.start, a.size));
   if (i < 0) return end();
   const a = arcs[i], r = rule();
@@ -287,11 +277,11 @@ function tap() {
     if (arcs.length) { stats.danger++; store('stats', stats); }
     level++; newArcs();
   }
-  checkMissions();
+  checkMissions(); playBgm();
 }
 
 function end() {
-  state = 'over'; overAt = performance.now(); shake = 1;
+  state = 'over'; overAt = performance.now(); shake = 1; bgm.pause();
   navigator.vibrate && navigator.vibrate([40, 40, 80]);
   tone(110, 0.35, 'sawtooth', 0.12);
   const record = score > best;
@@ -428,7 +418,7 @@ function frame(t) {
     // A drifting target can run from the ball, so count only the ground the ball gains on it.
     travel += (speed - Math.max(0, ...arcs.map(a => a.type === 'danger' ? 0 : Math.abs(a.v)))) * dt;
     for (const a of arcs) a.start += a.v * dt;
-    wob += dt; music();
+    wob += dt;
     if (travel > TAU) end();          // a full turn without a hit
   }
   // The ball's angular speed is unchanged, so the timing is the same for everyone; only the eye has to follow.
